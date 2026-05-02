@@ -1,13 +1,85 @@
 services:
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    networks:
+      - ws-network
+
+  server-node1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx tsx src/server.ts
+    environment:
+      - NODE_ID=node1
+      - PORT=8080
+      - REDIS_HOST=redis
+    volumes:
+      - ./src:/app/src:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+    depends_on:
+      - redis
+    networks:
+      - ws-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  server-node2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx tsx src/server.ts
+    environment:
+      - NODE_ID=node2
+      - PORT=8080
+      - REDIS_HOST=redis
+    volumes:
+      - ./src:/app/src:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+    depends_on:
+      - redis
+    networks:
+      - ws-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   nginx:
     image: nginx:alpine
-    network_mode: host
+    ports:
+      - "8082:8082"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - redis
+      - server-node1
+      - server-node2
+    networks:
+      - ws-network
+
+  client:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx tsx src/client.ts
+    environment:
+      - WS_URL=ws://nginx:8082
+    volumes:
+      - ./src:/app/src:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+    depends_on:
+      - nginx
+    networks:
+      - ws-network
+
+networks:
+  ws-network:
+    driver: bridge
