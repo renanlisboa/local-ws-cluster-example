@@ -1,5 +1,5 @@
 import http from "http";
-import { WebSocketServer, WebSocket, type RawData } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
 import Redis from "ioredis";
 
 const NODE_ID = process.env.NODE_ID ?? "unknown";
@@ -35,15 +35,16 @@ const wss = new WebSocketServer({ server });
 wss.on("connection", (ws: WebSocket) => {
   console.log(`Client connected to node ${NODE_ID}`);
 
-  ws.on("message", (msg: RawData) => {
-    console.log(`Node ${NODE_ID} received: ${msg}`);
-    pub.publish("broadcast", msg.toString());
-  });
-
   ws.on("close", () => {
     console.log(`Client disconnected from node ${NODE_ID}`);
   });
 });
+
+setInterval(() => {
+  const heartbeat = `heartbeat from ${NODE_ID} at ${new Date().toISOString()}`;
+  console.log(`Publishing: ${heartbeat}`);
+  pub.publish("broadcast", heartbeat);
+}, 15000);
 
 server.listen(PORT, () => {
   console.log(`Node ${NODE_ID} listening on port ${PORT}`);
