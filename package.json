@@ -6,7 +6,6 @@
   "scripts": {
     "deps:check": "npx ncu -i --format group",
     "type:check": "tsc --noEmit",
-    "build": "tsc",
     "infra:up": "docker compose up -d --build",
     "infra:down": "docker compose down",
     "infra:logs": "docker compose logs -f",
