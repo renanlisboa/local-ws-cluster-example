@@ -64,7 +64,39 @@ services:
     networks:
       - ws-network
 
-  client:
+  client-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx tsx src/client.ts
+    environment:
+      - WS_URL=ws://nginx:8082
+    volumes:
+      - ./src:/app/src:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+    depends_on:
+      - nginx
+    networks:
+      - ws-network
+
+  client-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx tsx src/client.ts
+    environment:
+      - WS_URL=ws://nginx:8082
+    volumes:
+      - ./src:/app/src:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+    depends_on:
+      - nginx
+    networks:
+      - ws-network
+
+  client-3:
     build:
       context: .
       dockerfile: Dockerfile
