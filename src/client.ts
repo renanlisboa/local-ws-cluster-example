@@ -9,7 +9,6 @@ function connect() {
 
   ws.on("open", () => {
     console.log("Connected");
-    ws.send("hello");
   });
 
   ws.on("message", (msg: RawData) => {
