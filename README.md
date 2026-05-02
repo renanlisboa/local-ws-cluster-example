@@ -1,4 +1,4 @@
-# Distributed WebSocket with Redis Pub/Sub
+# local-ws-cluster-example
 
 A minimal, fully containerized study project demonstrating a distributed WebSocket architecture with Redis pub/sub, nginx load balancing, health checks, and automatic failover.
 
