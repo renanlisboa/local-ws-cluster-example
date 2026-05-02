@@ -6,9 +6,14 @@
   "scripts": {
     "deps:check": "npx ncu -i --format group",
     "type:check": "tsc --noEmit",
+    "build": "tsc",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
     "dev:server": "tsx src/server.ts",
-    "dev:client": "tsx src/client.ts",
-    "build": "tsc"
+    "dev:server:node1": "NODE_ID=node1 PORT=8080 tsx src/server.ts",
+    "dev:server:node2": "NODE_ID=node2 PORT=8081 tsx src/server.ts",
+    "dev:servers": "npx concurrently 'npm run dev:server:node1' 'npm run dev:server:node2'",
+    "dev:client": "tsx src/client.ts"
   },
   "keywords": [],
   "author": "",
