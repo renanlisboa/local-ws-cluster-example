@@ -1,9 +1,11 @@
 import { WebSocket, type RawData } from "ws";
 
+const WS_URL = process.env.WS_URL ?? "ws://localhost:8082";
+
 let ws: WebSocket;
 
 function connect() {
-  ws = new WebSocket("ws://localhost:8082");
+  ws = new WebSocket(WS_URL);
 
   ws.on("open", () => {
     console.log("Connected");
