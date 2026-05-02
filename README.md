@@ -11,9 +11,9 @@ client(s) → nginx:8082 ──▶ server-node1:8080 ──┐
 ```
 
 - **nginx** — WebSocket-aware reverse proxy with passive health checks
-- **server-node1 / server-node2** — Identical WebSocket servers sharing a single Redis pub/sub channel
-- **redis** — Pub/sub backbone broadcasting messages across all nodes
-- **client** — Auto-reconnecting WebSocket client connecting via nginx
+- **server-node1 / server-node2** — Identical WebSocket servers that publish periodic heartbeats to Redis and broadcast them to local clients
+- **redis** — Pub/sub backbone broadcasting heartbeats across all nodes
+- **client-1 / client-2 / client-3** — Pure subscriber clients that connect via nginx and receive heartbeats
 
 ## Prerequisites
 
@@ -23,7 +23,7 @@ client(s) → nginx:8082 ──▶ server-node1:8080 ──┐
 ## Quick Start
 
 ```bash
-# Start everything (redis, both nodes, nginx, client)
+# Start everything (redis, both nodes, nginx, 3 clients)
 npm run infra:up
 
 # Watch all logs
@@ -33,17 +33,17 @@ npm run infra:logs
 npm run infra:down
 ```
 
-The client container will automatically connect and start sending messages.
+The server nodes will automatically publish heartbeats every 15 seconds. All connected clients receive them via Redis pub/sub.
 
 ## Available Scripts
 
 | Script | Description |
 |--------|-------------|
+| `npm run deps:check` | Check for outdated dependencies |
+| `npm run type:check` | Run TypeScript type checking |
 | `npm run infra:up` | Build and start the full Docker stack |
 | `npm run infra:down` | Stop and remove all containers |
 | `npm run infra:logs` | Tail logs from all services |
-| `npm run type:check` | Run TypeScript type checking |
-| `npm run build` | Compile TypeScript to `dist/` |
 | `npm run dev:server` | Run a single server node on the host (port 8080) |
 | `npm run dev:client` | Run the client on the host (connects to localhost:8082) |
 
@@ -52,11 +52,11 @@ The client container will automatically connect and start sending messages.
 ```
 .
 ├── src/
-│   ├── server.ts       # WebSocket server with /health endpoint, Redis pub/sub
-│   └── client.ts       # Auto-reconnecting WebSocket client
+│   ├── server.ts       # WebSocket server with /health endpoint, Redis pub/sub, heartbeats
+│   └── client.ts       # Auto-reconnecting WebSocket subscriber client
 ├── nginx/
 │   └── nginx.conf      # Load balancer config with passive health checks
-├── docker-compose.yml  # Full containerized stack
+├── docker-compose.yml  # Full containerized stack with 3 clients
 ├── Dockerfile          # Node.js base image for server and client
 ├── package.json
 ├── tsconfig.json
@@ -65,22 +65,25 @@ The client container will automatically connect and start sending messages.
 
 ## How It Works
 
-### Message Flow
+### Heartbeat Flow
 
-1. Client connects to `ws://localhost:8082` (nginx)
-2. Nginx round-robins the connection to either `server-node1` or `server-node2`
-3. Client sends a message (e.g., `"hello"`)
-4. The receiving node publishes the message to Redis channel `broadcast`
-5. **All** nodes subscribed to `broadcast` receive the message
-6. Each node forwards the message to its locally connected clients
-7. Every client receives: `[from redis] hello`
+1. Each server node starts a `setInterval` that fires every **15 seconds**
+2. The node publishes a heartbeat to Redis channel `broadcast`:
+   ```
+   heartbeat from node1 at 2026-05-02T12:00:00.000Z
+   ```
+3. **All** nodes subscribed to `broadcast` receive the heartbeat
+4. Each node forwards the heartbeat to its locally connected WebSocket clients
+5. Every client receives: `[from redis] heartbeat from node1 at 2026-05-02T12:00:00.000Z`
+
+Because both nodes publish independently, clients see heartbeats from **both** nodes, proving the distributed pub/sub works.
 
 ### Failover Behavior
 
 - If a node crashes, nginx detects failed connections and removes it from rotation
 - The client WebSocket disconnects and auto-reconnects after 1 second
 - The reconnection routes to the surviving node via nginx
-- Messages continue to flow through Redis and the surviving node
+- Heartbeats continue to flow from the surviving node through Redis
 - When the dead node restarts, it rejoins the pool after passing health checks
 
 ## Test Plan
@@ -112,30 +115,30 @@ Both `server-node1` and `server-node2` should show `(healthy)`.
 
 ---
 
-### Test 2 — Single Client Connectivity
+### Test 2 — Single Client Receiving Heartbeats
 
-Verify one client can connect, send, and receive messages.
+Verify one client connects and receives periodic heartbeats.
 
 ```bash
 npm run infra:up
 npm run infra:logs
 ```
 
-**Expected log output:**
+**Expected log output (every 15 seconds):**
 ```
-client-1        | Connected
-server-node1-1  | Client connected to node1
-client-1        | Received: [from redis] hello
-server-node1-1  | Node node1 received: hello
+server-node1-1  | Publishing: heartbeat from node1 at 2026-05-02T12:00:00.000Z
+server-node2-1  | Publishing: heartbeat from node2 at 2026-05-02T12:00:00.000Z
+client-1-1      | Received: [from redis] heartbeat from node1 at 2026-05-02T12:00:00.000Z
+client-1-1      | Received: [from redis] heartbeat from node2 at 2026-05-02T12:00:00.000Z
 ```
 
 ---
 
-### Test 3 — Multiple Clients on Different Nodes (Cross-Node Messaging)
+### Test 3 — Multiple Clients on Different Nodes (Cross-Node Broadcasting)
 
-**Goal:** Prove a client on `node1` receives messages sent by a client on `node2` via Redis.
+**Goal:** Prove clients on `node1` receive heartbeats published by `node2` via Redis.
 
-Run additional clients from the host:
+The stack already starts 3 clients (`client-1`, `client-2`, `client-3`). Due to nginx round-robin, they land on different nodes.
 
 ```bash
 # Terminal 1: Start the stack
@@ -143,25 +146,19 @@ npm run infra:up
 
 # Terminal 2: Watch logs
 npm run infra:logs
-
-# Terminal 3: Run a second client from the host
-npx tsx src/client.ts
-
-# Terminal 4 (optional): Run a third client
-npx tsx src/client.ts
 ```
 
 **Expected behavior:**
-- Multiple clients connect (some may land on `node1`, others on `node2`)
-- Every message from any client is received by **all** clients
-- Logs show both `server-node1` and `server-node2` receiving and forwarding messages
+- All 3 clients connect (some land on `node1`, others on `node2`)
+- Every heartbeat from **either** node is received by **all** clients
+- Logs show both `server-node1` and `server-node2` publishing, and all clients receiving
 
 ---
 
 ### Test 4 — Node Failure and Client Failover
 
 ```bash
-# Ensure stack is running with at least one client
+# Ensure stack is running
 npm run infra:up
 
 # Terminal 1: Watch logs
@@ -173,12 +170,14 @@ docker compose stop server-node1
 
 **Expected:**
 ```
-client-1        | Disconnected. Reconnecting...
-client-1        | Connected
+client-1-1      | Disconnected. Reconnecting...
+client-1-1      | Connected
 server-node2-1  | Client connected to node2
-server-node2-1  | Node node2 received: hello
-client-1        | Received: [from redis] hello
+server-node2-1  | Publishing: heartbeat from node2 at 2026-05-02T12:00:15.000Z
+client-1-1      | Received: [from redis] heartbeat from node2 at 2026-05-02T12:00:15.000Z
 ```
+
+Clients that were on `node1` reconnect to `node2` and continue receiving heartbeats.
 
 **Verify:**
 ```bash
@@ -201,12 +200,12 @@ docker compose ps
 
 **Expected:** `server-node1` shows `Up X seconds (healthy)`.
 
-Restart the client to force a new connection:
+Restart a client to force a new connection:
 ```bash
-docker compose restart client
+docker compose restart client-1
 ```
 
-The new connection may land on `node1` or `node2` (round-robin).
+The new connection may land on `node1` or `node2` (round-robin). Heartbeats from both nodes should resume being received by all clients.
 
 ---
 
@@ -222,15 +221,16 @@ docker compose stop redis
 
 **Expected:**
 - Existing WebSocket connections between clients and nodes **remain alive**
-- New messages **fail to publish** to Redis (no broadcast)
+- New heartbeats **fail to publish** to Redis (no broadcast)
 - Node logs show Redis reconnection attempts
+- Clients stop receiving heartbeats until Redis returns
 
 **Recovery:**
 ```bash
 docker compose start redis
 ```
 
-Nodes auto-reconnect to Redis. Pub/sub resumes without restarting any services.
+Nodes auto-reconnect to Redis. Heartbeat publishing resumes without restarting any services.
 
 ---
 
@@ -243,19 +243,16 @@ npm run infra:up
 # 2. Check health
 curl -s http://localhost:8082/health
 
-# 3. Watch logs
+# 3. Watch logs for 30 seconds
 npm run infra:logs
 
-# 4. In another terminal, run a second client
-npx tsx src/client.ts
-
-# 5. Kill a node and watch failover
+# 4. Kill a node and watch failover
 docker compose stop server-node1
 
-# 6. Bring it back
+# 5. Bring it back
 docker compose start server-node1
 
-# 7. Clean up
+# 6. Clean up
 npm run infra:down
 ```
 
@@ -266,7 +263,7 @@ npm run infra:down
 | `Connection error` in client logs | nginx not ready yet | Wait 5 seconds after `infra:up` |
 | Port `8082` already in use | Another process using the port | `lsof -i :8082` and kill it, or change the host port in `docker-compose.yml` |
 | Node shows `(unhealthy)` | Server crashed or `/health` not responding | Check logs with `docker compose logs server-node1` |
-| Messages not broadcast | Redis not running | `docker compose ps` and verify `redis` is up |
+| No heartbeats received | Redis not running | `docker compose ps` and verify `redis` is up |
 | `npm run type:check` fails | Missing types | `npm install` |
 
 ## Tech Stack
